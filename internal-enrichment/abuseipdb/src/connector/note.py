@@ -80,8 +80,8 @@ def build_note_content(result: CheckResult, max_age_in_days: int) -> str:
         lines += [
             f"| First report in window | {_cell(dates[0] if dates else None)} |",
             f"| Reports returned | {len(reports)} |",
-            f"| Categories | {_cell(_counts(categories))} |",
-            f"| Reporter countries | {_cell(_counts(countries))} |",
+            f"| Categories (returned reports) | {_cell(_counts(categories))} |",
+            f"| Reporter countries (returned reports) | {_cell(_counts(countries))} |",
         ]
 
         commented = [r for r in reports if r.comment and r.reported_at]

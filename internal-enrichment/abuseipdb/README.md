@@ -249,6 +249,7 @@ Log output includes:
 - **Report Age**: The connector retrieves reports from the last `ABUSEIPDB_MAX_AGE_IN_DAYS` days (default 365, the API maximum)
 - **External Reference**: A link to the AbuseIPDB check page is added to every enriched IP
 - **Note**: Report comments are free text written by AbuseIPDB users; the note quotes the 10 most recent, each cut to 300 characters. A note is identified by its content, so a re-enrichment that returns new reports adds a new note
+- **Returned reports**: `totalReports` counts every report in the window, but the verbose response holds only a subset of them (e.g. 100 of 1,073 for a busy IP, depending on the AbuseIPDB plan). Category labels, sightings (counts and first/last seen) and the note's category and reporter-country counts are built from the returned reports
 - **No ASN**: AbuseIPDB's check endpoint returns no ASN; pair with an ASN-capable enrichment (e.g. IPinfo, Shodan, GreyNoise) for Autonomous System objects
 - **Automatic Enrichment**: When `CONNECTOR_AUTO=true`, all new IP observables matching the connector scope are automatically enriched
 - **Playbook Support**: This connector supports OpenCTI playbook automation

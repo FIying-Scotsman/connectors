@@ -9,8 +9,14 @@ def test_note_summarises_the_ip_and_reports():
     assert "| Domain | example.com |" in content
     assert "| Country | China (CN) |" in content
     assert "### Reports (last 365 days)" in content
-    assert "| Categories | Brute Force (2), SSH (1), Port Scan (1) |" in content
-    assert "| Reporter countries | Germany (2), United States (1) |" in content
+    assert (
+        "| Categories (returned reports) | Brute Force (2), SSH (1), Port Scan (1) |"
+        in content
+    )
+    assert (
+        "| Reporter countries (returned reports) | Germany (2), United States (1) |"
+        in content
+    )
     assert "| First report in window | 2026-11-20T10:00:00+00:00 |" in content
     assert content.endswith(
         "[View on AbuseIPDB](https://www.abuseipdb.com/check/1.2.3.4)"
