@@ -30,7 +30,7 @@ The AbuseIPDB connector enriches IP address observables in OpenCTI with abuse re
 
 AbuseIPDB is a robust platform that collects and shares data on malicious IP addresses reported by users around the world. It serves as a valuable tool for cybersecurity teams looking to identify and block IP addresses associated with abusive activities, such as spam, hacking attempts, and other malicious acts. By providing a community-driven database, AbuseIPDB helps organizations strengthen their defenses against network-based threats.
 
-The integration of AbuseIPDB with OpenCTI allows for the seamless enrichment of IP address observables with real-time context on potentially harmful IPs. This enrichment provides abuse confidence scores, category labels, and geographic sighting information, enabling security teams to implement more effective blocking and monitoring strategies.
+The integration of AbuseIPDB with OpenCTI allows for the seamless enrichment of IP address observables with real-time context on potentially harmful IPs. This enrichment provides abuse confidence scores, category, Tor and usage type labels, the IP's country, ISP and reverse DNS hostnames, geographic sighting information and a summary note of the reports, enabling security teams to implement more effective blocking and monitoring strategies.
 
 ## Installation
 
@@ -145,27 +145,43 @@ graph LR
 
     subgraph OpenCTI Output
         EnrichedIP[Enriched IP Observable]
-        Labels[Category Labels]
-        Country[Country Locations]
+        Labels[Labels]
+        IPCountry[Country of the IP]
+        ISP[ISP Organization]
+        Hostnames[Hostname Domain-Names]
+        Reporters[Reporter Countries]
         Sightings[Sightings]
+        Note[AbuseIPDB Note]
     end
 
     IPObs --> API
     API --> EnrichedIP
     EnrichedIP --> Labels
-    EnrichedIP --> Country
-    Country --> Sightings
+    EnrichedIP -- located-at --> IPCountry
+    EnrichedIP -- related-to --> ISP
+    Hostnames -- resolves-to --> EnrichedIP
+    EnrichedIP --> Sightings
+    Sightings --> Reporters
+    Note --> EnrichedIP
 ```
 
 ### Enrichment Mapping
 
-| AbuseIPDB Data           | OpenCTI Entity/Property     | Description                                                       |
-|--------------------------|-----------------------------|-------------------------------------------------------------------|
-| abuseConfidenceScore     | Observable Score            | Confidence score (0-100) indicating likelihood of malicious use   |
-| isWhitelisted            | Label "whitelist"           | Applied when IP is in AbuseIPDB whitelist                         |
-| reports[].categories     | Labels                      | Abuse category labels (e.g., "Brute Force", "Port Scan")          |
-| reports[].reporterCountryCode | Country Location       | Country where the abuse was reported from                         |
-| Report aggregation       | Sighting                    | Sighting relationship linking IP to reporting countries           |
+| AbuseIPDB Data | OpenCTI Entity/Property | Description |
+|---|---|---|
+| abuseConfidenceScore | Observable score | Set when the IP has reports or is whitelisted |
+| isWhitelisted | Label `whitelist` | Whitelisted IPs get no category labels or sightings |
+| reports[].categories | Labels | One label per distinct abuse category (e.g. `Brute Force`, `Port Scan`) |
+| isTor | Label `tor` | Tor exit node |
+| usageType | Label | e.g. `Data Center/Web Hosting/Transit`, `Fixed Line ISP` |
+| countryCode, countryName | Location (Country), `located-at` | Geolocation of the IP itself |
+| isp | Organization, `related-to` | The ISP. AbuseIPDB returns no ASN, so no Autonomous System is created |
+| hostnames | Domain-Name, `resolves-to` | Reverse DNS hostnames of the IP |
+| reports[].reporterCountryCode, reporterCountryName | Location (Country), Sighting | One sighting per reporter country with report count and earliest/latest report |
+| totalReports, numDistinctUsers | External reference | Description of the AbuseIPDB check page link |
+| Full response | Note | Summary table, category and reporter-country counts, and the 10 latest report comments |
+
+All created objects are attributed to an `AbuseIPDB` organization identity (`created_by_ref`).
 
 ### Abuse Categories
 
@@ -173,6 +189,7 @@ The connector maps AbuseIPDB category codes to human-readable labels:
 
 | Code | Category          | Code | Category          |
 |------|-------------------|------|-------------------|
+| 1    | DNS Compromise    | 2    | DNS Poisoning     |
 | 3    | Fraud Orders      | 14   | Port Scan         |
 | 4    | DDOS Attack       | 15   | Hacking           |
 | 5    | FTP Brute-Force   | 16   | SQL Injection     |
@@ -189,21 +206,25 @@ The connector maps AbuseIPDB category codes to human-readable labels:
 
 1. **TLP Check**: Validates observable TLP against `max_tlp` setting; skips if TLP exceeds maximum
 2. **API Query**: Queries AbuseIPDB for reports in the last 365 days
-3. **Whitelist Check**: If IP is whitelisted, adds "whitelist" label and external reference
-4. **Report Processing**: If reports exist:
+3. **Whitelist Check**: If IP is whitelisted, sets the score and adds the `whitelist` label and a whitelist external reference
+4. **Report Processing**: If not whitelisted and reports exist:
    - Sets abuse confidence score
    - Adds category labels for each unique abuse type
-   - Aggregates reports by country
-   - Creates Country Location entities
-   - Creates Sighting relationships to countries with first/last seen dates and count
+   - Aggregates reports by reporter country (count, earliest and latest report, independent of report order)
+   - Creates Country Location entities and Sighting relationships to them
+5. **Context**: For every IP, adds `tor` and usage type labels, the IP's own country (`located-at`), the ISP (`related-to`), reverse DNS hostnames (`resolves-to`) and a Note summarising the response
 
 ### Generated STIX Objects
 
-| STIX Object Type | Description                                        |
-|------------------|----------------------------------------------------|
-| IPv4-Addr/IPv6-Addr (updated) | Original observable enriched with score and labels |
-| Location (Country) | Countries from which abuse reports originated     |
-| Sighting         | Links IP observable to country with report metadata |
+| STIX Object Type | Description |
+|---|---|
+| IPv4-Addr/IPv6-Addr (updated) | Original observable enriched with score, labels and external reference |
+| Identity (Organization) | `AbuseIPDB` (author of all created objects) and the ISP of the IP |
+| Location (Country) | Country of the IP and countries the abuse reports came from |
+| Domain-Name | Reverse DNS hostnames of the IP |
+| Relationship | `located-at` (IP → country), `related-to` (IP → ISP), `resolves-to` (hostname → IP) |
+| Sighting | Links the IP to each reporter country with report count and first/last seen |
+| Note | Markdown summary: IP details, report totals, category and reporter-country counts, latest comments |
 
 ## Debugging
 
@@ -222,6 +243,8 @@ Log output includes:
 
 - **API Rate Limits**: AbuseIPDB has rate limits based on subscription tier; free accounts have limited daily queries
 - **Report Age**: The connector retrieves reports from the last 365 days
-- **External Reference**: A link to the AbuseIPDB check page is added for whitelisted IPs
+- **External Reference**: A link to the AbuseIPDB check page is added to every enriched IP
+- **Note**: Report comments are free text written by AbuseIPDB users; the note quotes the 10 most recent, each cut to 300 characters. A note is identified by its content, so a re-enrichment that returns new reports adds a new note
+- **No ASN**: AbuseIPDB's check endpoint returns no ASN; pair with an ASN-capable enrichment (e.g. IPinfo, Shodan, GreyNoise) for Autonomous System objects
 - **Automatic Enrichment**: When `CONNECTOR_AUTO=true`, all new IP observables matching the connector scope are automatically enriched
 - **Playbook Support**: This connector supports OpenCTI playbook automation
