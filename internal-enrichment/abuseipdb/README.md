@@ -209,14 +209,15 @@ The connector maps AbuseIPDB category codes to human-readable labels:
 ### Processing Details
 
 1. **TLP Check**: Validates observable TLP against `max_tlp` setting; skips if TLP exceeds maximum
-2. **API Query**: Queries the AbuseIPDB check endpoint (verbose) for reports in the last `ABUSEIPDB_MAX_AGE_IN_DAYS` days (default 365), with a 60 second timeout and retries on rate limits and server errors
-3. **Whitelist Check**: If IP is whitelisted, sets the score and adds the `whitelist` label and a whitelist external reference
-4. **Report Processing**: If not whitelisted and reports exist:
+2. **Bogon Check**: Private, loopback, link-local, shared (CGNAT) and other reserved (bogon) addresses are not sent to AbuseIPDB: the connector raises a `data.not_found` error saying the IP is invalid, as AbuseIPDB has no reports for them and each check uses the daily quota
+3. **API Query**: Queries the AbuseIPDB check endpoint (verbose) for reports in the last `ABUSEIPDB_MAX_AGE_IN_DAYS` days (default 365), with a 60 second timeout and retries on rate limits and server errors
+4. **Whitelist Check**: If IP is whitelisted, sets the score and adds the `whitelist` label and a whitelist external reference
+5. **Report Processing**: If not whitelisted and reports exist:
    - Sets abuse confidence score
    - Adds category labels for each unique abuse type
    - Aggregates reports by reporter country (count, earliest and latest report, independent of report order)
    - Creates Country Location entities and Sighting relationships to them
-5. **Context**: For every IP, adds `tor` and usage type labels, the IP's own country (`located-at`), the ISP (`related-to`), reverse DNS hostnames (`resolves-to`) and a Note summarising the response
+6. **Context**: For every IP, adds `tor` and usage type labels, the IP's own country (`located-at`), the ISP (`related-to`), reverse DNS hostnames (`resolves-to`) and a Note summarising the response
 
 ### Generated STIX Objects
 
@@ -249,7 +250,7 @@ Log output includes:
 - **Report Age**: The connector retrieves reports from the last `ABUSEIPDB_MAX_AGE_IN_DAYS` days (default 365, the API maximum)
 - **External Reference**: A link to the AbuseIPDB check page is added to every enriched IP
 - **Note**: Report comments are free text written by AbuseIPDB users; the note quotes the 10 most recent, each cut to 300 characters. A note is identified by its content, so a re-enrichment that returns new reports adds a new note
-- **Returned reports**: `totalReports` counts every report in the window, but the verbose response holds only a subset of them (e.g. 100 of 1,073 for a busy IP, depending on the AbuseIPDB plan). Category labels, sightings (counts and first/last seen) and the note's category and reporter-country counts are built from the returned reports
+- **Returned reports**: `totalReports` counts every report in the window, but the verbose response holds only a subset of them (e.g. 100 of 1,073 for a busy IP, depending on the AbuseIPDB plan). Category labels, sightings (counts and first/last seen) and the note's category and reporter-country counts are built from the returned reports. When reports are missing, the note says how many were returned and links to the AbuseIPDB page that lists them all
 - **No ASN**: AbuseIPDB's check endpoint returns no ASN; pair with an ASN-capable enrichment (e.g. IPinfo, Shodan, GreyNoise) for Autonomous System objects
 - **Automatic Enrichment**: When `CONNECTOR_AUTO=true`, all new IP observables matching the connector scope are automatically enriched
 - **Playbook Support**: This connector supports OpenCTI playbook automation

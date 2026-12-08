@@ -84,6 +84,14 @@ def build_note_content(result: CheckResult, max_age_in_days: int) -> str:
             f"| Reporter countries (returned reports) | {_cell(_counts(countries))} |",
         ]
 
+        if result.total_reports > len(reports):
+            lines += [
+                "",
+                f"AbuseIPDB returned {len(reports)} of {result.total_reports} reports: "
+                "the figures marked (returned reports) and the comments below come from those. "
+                f"[Read all reports on AbuseIPDB]({CHECK_URL}{result.ip_address or ''}).",
+            ]
+
         commented = [r for r in reports if r.comment and r.reported_at]
         recent = sorted(commented, key=lambda r: r.reported_at, reverse=True)
         recent = recent[:NOTE_COMMENTS]

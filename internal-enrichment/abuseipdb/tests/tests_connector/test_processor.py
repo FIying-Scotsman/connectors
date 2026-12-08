@@ -1,6 +1,8 @@
 from unittest.mock import MagicMock
 
+import pytest
 from conftest import IP_ID, make_message, make_result
+from connectors_sdk import DataNotFoundError
 from pycti import Location
 
 
@@ -32,6 +34,18 @@ def test_collect_checks_the_ip_over_the_configured_window(processor):
     processor.collect(make_message())
 
     processor.client.check.assert_called_once_with("1.2.3.4", max_age_in_days=365)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["10.0.0.1", "192.168.1.1", "127.0.0.1", "100.64.0.1", "fe80::1", "fd00::1"],
+)
+def test_bogon_ip_raises_and_is_not_sent_to_abuseipdb(processor, value):
+    processor.client = MagicMock()
+
+    with pytest.raises(DataNotFoundError, match=r"private or reserved \(bogon\)"):
+        processor.collect(make_message(value=value))
+    processor.client.check.assert_not_called()
 
 
 def test_enriched_ip_keeps_its_id_and_gets_score_labels_and_reference(processor):

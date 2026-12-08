@@ -41,8 +41,10 @@ def processor(settings) -> AbuseIPDBProcessor:
     return processor
 
 
-def make_message(ip_type: str = "ipv4-addr", ip_id: str = IP_ID) -> EnrichmentMessage:
-    entity = {"type": ip_type, "id": ip_id, "value": "1.2.3.4"}
+def make_message(
+    ip_type: str = "ipv4-addr", ip_id: str = IP_ID, value: str = "1.2.3.4"
+) -> EnrichmentMessage:
+    entity = {"type": ip_type, "id": ip_id, "value": value}
     return EnrichmentMessage.model_validate(
         {
             "enrichment_entity": {"id": "opencti-id", "entity_type": "IPv4-Addr"},

@@ -1,3 +1,4 @@
+import ipaddress
 from datetime import datetime
 from typing import Any
 
@@ -5,7 +6,11 @@ import stix2
 from abuseipdb_client import AbuseIPDBClient, CheckResult, Report, category_name
 from connector.note import CHECK_URL, build_note_content
 from connector.settings import ConnectorSettings
-from connectors_sdk import BaseEnrichmentProcessor, EnrichmentMessage
+from connectors_sdk import (
+    BaseEnrichmentProcessor,
+    DataNotFoundError,
+    EnrichmentMessage,
+)
 from connectors_sdk.models import (
     BaseIdentifiedObject,
     Country,
@@ -44,7 +49,18 @@ class AbuseIPDBProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
         )
 
     def collect(self, message: EnrichmentMessage) -> CheckResult:
-        """Verbose check of the IP over the configured report window."""
+        """Verbose check of the IP over the configured report window.
+
+        Raises:
+            DataNotFoundError: The IP is private or reserved (bogon), not sent:
+                AbuseIPDB has no reports for it and each check uses the daily quota.
+        """
+        value = message.stix_entity.value
+        if not ipaddress.ip_address(value).is_global:
+            raise DataNotFoundError(
+                f"{value} is a private or reserved (bogon) IP address: "
+                "invalid for an AbuseIPDB check"
+            )
         return self.client.check(
             message.stix_entity.value,
             max_age_in_days=self.settings.abuseipdb.max_age_in_days,

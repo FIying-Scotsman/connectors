@@ -53,3 +53,19 @@ def test_no_reports_leaves_out_distributions_and_comments():
 
     assert "Categories" not in content
     assert "Latest report comments" not in content
+
+
+def test_note_points_to_abuseipdb_when_not_all_reports_were_returned():
+    content = build_note_content(make_result(totalReports=1073), max_age_in_days=365)
+
+    assert (
+        "AbuseIPDB returned 3 of 1073 reports: the figures marked (returned reports) "
+        "and the comments below come from those. "
+        "[Read all reports on AbuseIPDB](https://www.abuseipdb.com/check/1.2.3.4)."
+    ) in content
+
+
+def test_no_pointer_when_all_reports_were_returned():
+    content = build_note_content(make_result(), max_age_in_days=365)
+
+    assert "Read all reports" not in content

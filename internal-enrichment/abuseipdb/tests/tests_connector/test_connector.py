@@ -5,7 +5,11 @@ import pytest
 from abuseipdb_client import AbuseIPDBClient
 from conftest import IP_ID, make_result
 from connector import AbuseIPDBProcessor
-from connectors_sdk import ApiRateLimitError, InternalEnrichmentConnector
+from connectors_sdk import (
+    ApiRateLimitError,
+    DataNotFoundError,
+    InternalEnrichmentConnector,
+)
 from pycti import OpenCTIConnectorHelper
 
 PATCH_HELPER = "connectors_sdk.connectors.internal_enrichment.internal_enrichment_connector.OpenCTIConnectorHelper"
@@ -28,8 +32,10 @@ def connector_and_helper(settings):
     return connector, helper, processor
 
 
-def message(tlp: str = "TLP:CLEAR", playbook: bool = False) -> dict:
-    entity = {"type": "ipv4-addr", "id": IP_ID, "value": "1.2.3.4"}
+def message(
+    tlp: str = "TLP:CLEAR", playbook: bool = False, value: str = "1.2.3.4"
+) -> dict:
+    entity = {"type": "ipv4-addr", "id": IP_ID, "value": value}
     data = {
         "entity_id": IP_ID,
         "entity_type": "IPv4-Addr",
@@ -82,4 +88,16 @@ def test_api_error_is_not_swallowed(connector_and_helper):
     with pytest.raises(Exception):
         connector.callback(message())
 
+    helper.send_stix2_bundle.assert_not_called()
+
+
+def test_bogon_ip_puts_the_work_in_error_without_calling_abuseipdb(
+    connector_and_helper,
+):
+    connector, helper, processor = connector_and_helper
+
+    with pytest.raises(DataNotFoundError, match="10.0.0.1 is a private or reserved"):
+        connector.callback(message(value="10.0.0.1"))
+
+    processor.client.check.assert_not_called()
     helper.send_stix2_bundle.assert_not_called()
