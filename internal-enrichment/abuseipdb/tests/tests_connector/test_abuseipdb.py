@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
-from pycti import STIX_EXT_OCTI_SCO
+from pycti import STIX_EXT_OCTI_SCO, Location
 from pydantic import SecretStr
 from src.connector import ConnectorAbuseIPDB
 
@@ -170,7 +170,7 @@ def test_sightings_per_reporter_country_use_earliest_and_latest_report(
 
     sightings = {s["where_sighted_refs"][0]: s for s in of_type(objects, "sighting")}
     names = {o["id"]: o["name"] for o in of_type(objects, "location")}
-    germany = next(s for ref, s in sightings.items() if names[ref] == "Germany")
+    germany = next(s for ref, s in sightings.items() if names[ref] == "DE")
     assert germany["count"] == 2
     assert germany["first_seen"].isoformat().startswith("2026-12-01T10:00:00")
     assert germany["last_seen"].isoformat().startswith("2026-12-03T10:00:00")
@@ -185,8 +185,10 @@ def test_ip_country_isp_and_hostnames_are_linked(connector, helper):
         (r["relationship_type"], r["source_ref"], r["target_ref"])
         for r in of_type(objects, "relationship")
     }
-    china = next(o for o in of_type(objects, "location") if o["name"] == "China")
-    assert china["x_opencti_aliases"] == ["CN"]
+    china = next(o for o in of_type(objects, "location") if o["name"] == "CN")
+    # Same ID as the reporter-country locations, so existing countries are reused.
+    assert china["id"] == Location.generate_id("CN", "Country")
+    assert china["x_opencti_aliases"] == ["CN", "China"]
     assert ("located-at", IP_ID, china["id"]) in relationships
 
     isp = next(
@@ -246,6 +248,26 @@ def test_whitelisted_ip_gets_no_abuse_labels_or_sightings(connector, helper):
     assert extension["external_references"][0]["source_name"] == "AbuseIPDB (whitelist)"
     assert of_type(objects, "sighting") == []
     assert len(of_type(objects, "note")) == 1
+    located_at = [
+        r
+        for r in of_type(objects, "relationship")
+        if r["relationship_type"] == "located-at"
+    ]
+    assert [r["target_ref"] for r in located_at] == [
+        Location.generate_id("CN", "Country")
+    ]
+
+
+def test_re_enrichment_produces_the_same_ids(connector, helper):
+    first, _ = enrich(connector, helper, make_response())
+    second, _ = enrich(connector, helper, make_response())
+
+    assert [o["id"] for o in first] == [o["id"] for o in second]
+
+
+def test_author_identity_is_usually_reliable(connector):
+    assert connector.identity["name"] == "AbuseIPDB"
+    assert connector.identity["x_opencti_reliability"] == "B - Usually reliable"
 
 
 def test_minimal_response_sends_identity_and_note_only(connector, helper):

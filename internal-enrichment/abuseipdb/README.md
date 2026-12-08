@@ -174,14 +174,14 @@ graph LR
 | reports[].categories | Labels | One label per distinct abuse category (e.g. `Brute Force`, `Port Scan`) |
 | isTor | Label `tor` | Tor exit node |
 | usageType | Label | e.g. `Data Center/Web Hosting/Transit`, `Fixed Line ISP` |
-| countryCode, countryName | Location (Country), `located-at` | Geolocation of the IP itself |
+| countryCode, countryName | Location (Country), `located-at` | Geolocation of the IP itself. Countries are keyed by ISO code (same ID as the reporter-country locations); the country name is added as an alias |
 | isp | Organization, `related-to` | The ISP. AbuseIPDB returns no ASN, so no Autonomous System is created |
 | hostnames | Domain-Name, `resolves-to` | Reverse DNS hostnames of the IP |
 | reports[].reporterCountryCode, reporterCountryName | Location (Country), Sighting | One sighting per reporter country with report count and earliest/latest report |
 | totalReports, numDistinctUsers | External reference | Description of the AbuseIPDB check page link |
 | Full response | Note | Summary table, category and reporter-country counts, and the 10 latest report comments |
 
-All created objects are attributed to an `AbuseIPDB` organization identity (`created_by_ref`).
+All created objects are attributed to an `AbuseIPDB` organization identity (`created_by_ref`, reliability `B - Usually reliable`).
 
 ### Abuse Categories
 

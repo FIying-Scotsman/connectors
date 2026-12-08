@@ -41,6 +41,7 @@ class ConnectorAbuseIPDB:
             name="AbuseIPDB",
             identity_class="organization",
             description="Community IP abuse reporting database (abuseipdb.com).",
+            custom_properties={"x_opencti_reliability": "B - Usually reliable"},
         )
 
     @staticmethod
@@ -198,15 +199,15 @@ class ConnectorAbuseIPDB:
 
     @staticmethod
     def _country(code: str, name: Optional[str]) -> stix2.Location:
-        """Country location named by AbuseIPDB's country name, ISO code as alias."""
-        name = name or code
+        """Country keyed by ISO code, as before, so existing locations are reused; name kept as alias."""
+        aliases = [code] + ([name] if name and name != code else [])
         return stix2.Location(
-            id=Location.generate_id(name, "Country"),
-            name=name,
+            id=Location.generate_id(code, "Country"),
+            name=code,
             country=code,
             custom_properties={
                 "x_opencti_location_type": "Country",
-                "x_opencti_aliases": [code],
+                "x_opencti_aliases": aliases,
             },
         )
 
