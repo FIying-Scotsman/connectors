@@ -1,5 +1,4 @@
-from src.connector.abuseipdb import ConnectorAbuseIPDB
+from connector.processor import AbuseIPDBProcessor
+from connector.settings import ConnectorSettings
 
-__all__ = [
-    "ConnectorAbuseIPDB",
-]
+__all__ = ["AbuseIPDBProcessor", "ConnectorSettings"]

@@ -60,13 +60,15 @@ There are a number of configuration options, which are set either in `docker-com
 | Connector Type  | type       | `CONNECTOR_TYPE`            | INTERNAL_ENRICHMENT | No        | Should always be `INTERNAL_ENRICHMENT` for this connector.                                          |
 | Log Level       | log_level  | `CONNECTOR_LOG_LEVEL`       | error               | No        | Determines the verbosity of the logs: `debug`, `info`, `warn`, or `error`.                          |
 | Auto Mode       | auto       | `CONNECTOR_AUTO`            | true                | No        | Enables or disables automatic enrichment of observables.                                            |
+| Max TLP         | max_tlp    | `CONNECTOR_MAX_TLP`         | amber               | No        | Highest TLP of the observables to enrich (`clear`, `white`, `green`, `amber`, `amber+strict`, `red`; `TLP:AMBER` style also accepted). Observables with a higher TLP are never sent to AbuseIPDB. |
 
 ### Connector extra parameters environment variables
 
-| Parameter | config.yml       | Docker environment variable | Default   | Mandatory | Description                                                                                           |
-|-----------|------------------|-----------------------------|-----------| ----------|-------------------------------------------------------------------------------------------------------|
-| API Key   | abuseipdb.api_key | `ABUSEIPDB_API_KEY`        |           | Yes       | API key used to authenticate requests to the AbuseIPDB service.                                       |
-| Max TLP   | abuseipdb.max_tlp | `ABUSEIPDB_MAX_TLP`        | TLP:AMBER | No        | Maximum TLP level for observables to be enriched. Observables with higher TLP will not be processed.  |
+| Parameter   | config.yml                | Docker environment variable  | Default | Mandatory | Description                                                                 |
+|-------------|---------------------------|------------------------------|---------|-----------|-----------------------------------------------------------------------------|
+| API Key     | abuseipdb.api_key         | `ABUSEIPDB_API_KEY`          |         | Yes       | API key used to authenticate requests to the AbuseIPDB service.             |
+| Report age  | abuseipdb.max_age_in_days | `ABUSEIPDB_MAX_AGE_IN_DAYS`  | 365     | No        | Only reports from the last N days are used (1-365).                          |
+| Max TLP     | abuseipdb.max_tlp         | `ABUSEIPDB_MAX_TLP`          |         | No        | **Deprecated**: use `CONNECTOR_MAX_TLP`. Still read, and moved to `CONNECTOR_MAX_TLP` with a warning. |
 
 ## Deployment
 
@@ -92,8 +94,9 @@ Configure the connector in `docker-compose.yml`:
       - CONNECTOR_TYPE=INTERNAL_ENRICHMENT
       - CONNECTOR_LOG_LEVEL=error
       - CONNECTOR_AUTO=true
+      - CONNECTOR_MAX_TLP=amber
       - ABUSEIPDB_API_KEY=ChangeMe
-      - ABUSEIPDB_MAX_TLP=TLP:AMBER
+      - ABUSEIPDB_MAX_AGE_IN_DAYS=365
     restart: always
 ```
 
@@ -105,18 +108,19 @@ docker compose up -d
 
 ### Manual Deployment
 
-1. Copy and configure `config.yml` from the provided `config.yml.sample`.
+1. Copy `config.yml.sample` to `config.yml` in the connector directory and fill it in (`src/config.yml` is still read; a `.env` file must be in the connector directory).
 
 2. Install dependencies:
 
 ```bash
-pip3 install -r requirements.txt
+pip3 install -r src/requirements.txt
 ```
 
 3. Start the connector from the `src` directory:
 
 ```bash
-python3 -m connector
+cd src
+python3 main.py
 ```
 
 ## Usage
@@ -205,7 +209,7 @@ The connector maps AbuseIPDB category codes to human-readable labels:
 ### Processing Details
 
 1. **TLP Check**: Validates observable TLP against `max_tlp` setting; skips if TLP exceeds maximum
-2. **API Query**: Queries AbuseIPDB for reports in the last 365 days
+2. **API Query**: Queries the AbuseIPDB check endpoint (verbose) for reports in the last `ABUSEIPDB_MAX_AGE_IN_DAYS` days (default 365), with a 60 second timeout and retries on rate limits and server errors
 3. **Whitelist Check**: If IP is whitelisted, sets the score and adds the `whitelist` label and a whitelist external reference
 4. **Report Processing**: If not whitelisted and reports exist:
    - Sets abuse confidence score
@@ -242,7 +246,7 @@ Log output includes:
 ## Additional information
 
 - **API Rate Limits**: AbuseIPDB has rate limits based on subscription tier; free accounts have limited daily queries
-- **Report Age**: The connector retrieves reports from the last 365 days
+- **Report Age**: The connector retrieves reports from the last `ABUSEIPDB_MAX_AGE_IN_DAYS` days (default 365, the API maximum)
 - **External Reference**: A link to the AbuseIPDB check page is added to every enriched IP
 - **Note**: Report comments are free text written by AbuseIPDB users; the note quotes the 10 most recent, each cut to 300 characters. A note is identified by its content, so a re-enrichment that returns new reports adds a new note
 - **No ASN**: AbuseIPDB's check endpoint returns no ASN; pair with an ASN-capable enrichment (e.g. IPinfo, Shodan, GreyNoise) for Autonomous System objects

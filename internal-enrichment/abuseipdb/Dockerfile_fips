@@ -8,4 +8,5 @@ RUN apk --no-cache add git && \
     pip3 install --no-cache-dir -r src/requirements.txt && \
     apk del git
 
-CMD ["python", "-m", "src"]
+WORKDIR /opt/opencti-connector-abuseipdb/src
+CMD ["python", "main.py"]

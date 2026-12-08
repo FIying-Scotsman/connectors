@@ -15,4 +15,5 @@ RUN cd /opt/opencti-connector-abuseipdb/src && \
     apk del git build-base libffi-dev libxml2-dev libxslt-dev && \
     rm -rf /var/cache/apk/*
 
-CMD ["python", "-m", "src"]
+WORKDIR /opt/opencti-connector-abuseipdb/src
+CMD ["python", "main.py"]
