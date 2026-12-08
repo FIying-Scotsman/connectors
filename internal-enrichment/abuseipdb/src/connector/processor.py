@@ -1,4 +1,5 @@
 import ipaddress
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -6,6 +7,7 @@ import stix2
 from abuseipdb_client import AbuseIPDBClient, CheckResult, Report, category_name
 from connector.note import CHECK_URL, build_note_content
 from connector.settings import ConnectorSettings
+from connector.stored_sightings import StoredSighting, read_stored_sightings
 from connectors_sdk import (
     BaseEnrichmentProcessor,
     DataNotFoundError,
@@ -25,11 +27,19 @@ from connectors_sdk.models import (
     Relationship,
 )
 from connectors_sdk.models.enums import NoteType, Reliability
-from pycti import StixSightingRelationship
+from pycti import OpenCTIApiClient, StixSightingRelationship
 
 # STIX only allows an SDO as sighting_of_ref: pycti's convention is a placeholder
 # indicator id, with the real (observable) target in x_opencti_sighting_of_ref.
 SIGHTING_OF_PLACEHOLDER = "indicator--c1034564-a9fb-429b-a1c1-c80116cc8e1e"
+
+
+@dataclass(frozen=True)
+class CollectedData:
+    """Check result, and the AbuseIPDB sightings already stored for the IP by location id."""
+
+    check: CheckResult
+    stored_sightings: dict[str, StoredSighting] = field(default_factory=dict)
 
 
 class AbuseIPDBProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
@@ -38,9 +48,19 @@ class AbuseIPDBProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
     handled_entity_types = frozenset({"IPv4-Addr", "IPv6-Addr"})
 
     def post_init(self) -> None:
-        """Client and author, shared by every message."""
+        """Clients and author, shared by every message.
+
+        The OpenCTI client only reads the stored sightings; TLS verification follows
+        OPENCTI_TLS_REJECT_UNAUTHORIZED, as for the connector helper.
+        """
         self.client = AbuseIPDBClient(
             api_key=self.settings.abuseipdb.api_key.get_secret_value()
+        )
+        self.octi_api = OpenCTIApiClient(
+            str(self.settings.opencti.url),
+            self.settings.opencti.token.get_secret_value(),
+            log_level=self.settings.connector.log_level,
+            perform_health_check=False,
         )
         self.author = OrganizationAuthor(
             name="AbuseIPDB",
@@ -48,8 +68,10 @@ class AbuseIPDBProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
             reliability=Reliability.B,
         )
 
-    def collect(self, message: EnrichmentMessage) -> CheckResult:
-        """Verbose check of the IP over the configured report window.
+    def collect(self, message: EnrichmentMessage) -> CollectedData:
+        """Verbose check of the IP over the configured report window, and its stored sightings.
+
+        The stored sightings are only read when the check returns reports to sight.
 
         Raises:
             DataNotFoundError: The IP is private or reserved (bogon), not sent:
@@ -61,25 +83,33 @@ class AbuseIPDBProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
                 f"{value} is a private or reserved (bogon) IP address: "
                 "invalid for an AbuseIPDB check"
             )
-        return self.client.check(
-            message.stix_entity.value,
-            max_age_in_days=self.settings.abuseipdb.max_age_in_days,
+        check = self.client.check(
+            value, max_age_in_days=self.settings.abuseipdb.max_age_in_days
+        )
+        if check.is_whitelisted or not check.reports:
+            return CollectedData(check=check)
+        return CollectedData(
+            check=check,
+            stored_sightings=read_stored_sightings(
+                self.octi_api, message.enrichment_entity.id, self.author.id
+            ),
         )
 
     def transform(
-        self, data: CheckResult, message: EnrichmentMessage
+        self, data: CollectedData, message: EnrichmentMessage
     ) -> list[BaseIdentifiedObject | Any]:
         """Enriched IP plus linked country, ISP, hostnames, sightings and note.
 
         Sightings are stix2 objects (see SIGHTING_OF_PLACEHOLDER); everything else is an SDK model.
         """
+        stored_sightings, data = data.stored_sightings, data.check
         ip = Reference(id=message.stix_entity.id)
         objects: list[BaseIdentifiedObject | Any] = [
             self.author,
             self._enriched_ip(data, message),
         ]
         if not data.is_whitelisted and data.reports:
-            objects += self._reporter_sightings(ip, data.reports)
+            objects += self._reporter_sightings(ip, data.reports, stored_sightings)
         objects += self._ip_country(ip, data)
         objects += self._isp(ip, data)
         objects += self._hostnames(ip, data)
@@ -151,40 +181,52 @@ class AbuseIPDBProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
             aliases=[code] + ([name] if name and name != code else []),
         )
 
-    def _reporter_sightings(self, ip: Reference, reports: list[Report]) -> list[Any]:
-        """One sighting per reporter country: report count, earliest and latest report."""
-        countries: dict[str, dict[str, Any]] = {}
+    def _reporter_sightings(
+        self,
+        ip: Reference,
+        reports: list[Report],
+        stored_sightings: dict[str, StoredSighting],
+    ) -> list[Any]:
+        """One sighting per reporter country, from its earliest to its latest report.
+
+        Without a stored sighting, the count is the country's reports. With one, the
+        sighting takes its id, so OpenCTI merges into it, and the count is the reports
+        outside its first_seen/last_seen: OpenCTI adds them to the stored count, as
+        the dates widen. With no report outside, the stored count is sent back
+        unchanged, as OpenCTI then replaces the count. So re-enriching never counts
+        a report twice, and the count keeps reports that are no longer returned.
+        """
+        countries: dict[str, tuple[str | None, list[datetime]]] = {}
         for report in reports:
             code = report.reporter_country_code
             if not code or not report.reported_at:
                 continue
-            entry = countries.setdefault(
-                code,
-                {
-                    "name": report.reporter_country_name,
-                    "count": 0,
-                    "first": report.reported_at,
-                    "last": report.reported_at,
-                },
-            )
-            entry["count"] += 1
-            entry["first"] = min(entry["first"], report.reported_at)
-            entry["last"] = max(entry["last"], report.reported_at)
+            name, dates = countries.setdefault(code, (report.reporter_country_name, []))
+            dates.append(report.reported_at)
 
         objects: list[Any] = []
-        for code, entry in countries.items():
-            country = self._country(code, entry["name"])
-            first: datetime = entry["first"]
-            last: datetime = entry["last"]
+        for code, (name, dates) in countries.items():
+            country = self._country(code, name)
+            first, last = min(dates), max(dates)
+            stored = stored_sightings.get(country.id)
+            if stored is None:
+                sighting_id = StixSightingRelationship.generate_id(
+                    ip.id, country.id, first, last
+                )
+                count = len(dates)
+            else:
+                sighting_id = stored.id
+                outside = [
+                    d for d in dates if d < stored.first_seen or d > stored.last_seen
+                ]
+                count = len(outside) or stored.count
             objects.append(country)
             objects.append(
                 stix2.Sighting(
-                    id=StixSightingRelationship.generate_id(
-                        ip.id, country.id, first, last
-                    ),
+                    id=sighting_id,
                     sighting_of_ref=SIGHTING_OF_PLACEHOLDER,
                     where_sighted_refs=[country.id],
-                    count=entry["count"],
+                    count=count,
                     first_seen=first,
                     last_seen=last,
                     created_by_ref=self.author.id,

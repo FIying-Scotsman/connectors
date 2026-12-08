@@ -1,6 +1,7 @@
 import os
 import sys
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -38,7 +39,38 @@ def processor(settings) -> AbuseIPDBProcessor:
     processor = AbuseIPDBProcessor()
     processor.inject_dependencies(settings)
     processor.post_init()
+    processor.octi_api = MagicMock()
+    processor.octi_api.query.return_value = stored_sightings_response()
     return processor
+
+
+def stored_sighting_node(
+    location_id: str,
+    first_seen: str,
+    last_seen: str,
+    count: int,
+    author_id: str | None = None,
+    sighting_id: str = "sighting--00000000-0000-4000-8000-000000000001",
+) -> dict:
+    """A stixSightingRelationships node as OpenCTI returns it; AbuseIPDB author by default."""
+    from connectors_sdk.models import OrganizationAuthor
+
+    return {
+        "standard_id": sighting_id,
+        "first_seen": first_seen,
+        "last_seen": last_seen,
+        "attribute_count": count,
+        "createdBy": {
+            "standard_id": author_id or OrganizationAuthor(name="AbuseIPDB").id
+        },
+        "to": {"standard_id": location_id},
+    }
+
+
+def stored_sightings_response(*nodes: dict) -> dict:
+    return {
+        "data": {"stixSightingRelationships": {"edges": [{"node": n} for n in nodes]}}
+    }
 
 
 def make_message(

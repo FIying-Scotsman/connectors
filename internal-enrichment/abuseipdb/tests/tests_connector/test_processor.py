@@ -1,7 +1,16 @@
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
-from conftest import IP_ID, make_message, make_result
+from conftest import (
+    IP_ID,
+    make_message,
+    make_result,
+    stored_sighting_node,
+    stored_sightings_response,
+)
+from connector.processor import CollectedData
+from connector.stored_sightings import StoredSighting
 from connectors_sdk import DataNotFoundError
 from pycti import Location
 
@@ -13,8 +22,9 @@ def stix(objects) -> list:
     ]
 
 
-def run(processor, result, message=None) -> list:
-    return stix(processor.transform(result, message or make_message()))
+def run(processor, result, message=None, stored=None) -> list:
+    data = CollectedData(check=result, stored_sightings=stored or {})
+    return stix(processor.transform(data, message or make_message()))
 
 
 def of_type(objects, stix_type) -> list:
@@ -28,12 +38,38 @@ def relationships(objects) -> set:
     }
 
 
-def test_collect_checks_the_ip_over_the_configured_window(processor):
-    processor.client = MagicMock()
+DE_ID = Location.generate_id("DE", "Country")
+STORED_ID = "sighting--00000000-0000-4000-8000-000000000001"
 
-    processor.collect(make_message())
+
+def test_collect_checks_the_ip_and_reads_its_stored_sightings(processor):
+    processor.client = MagicMock()
+    processor.client.check.return_value = make_result()
+    processor.octi_api.query.return_value = stored_sightings_response(
+        stored_sighting_node(
+            DE_ID, "2026-12-01T10:00:00.000Z", "2026-12-02T10:00:00.000Z", 10
+        )
+    )
+
+    data = processor.collect(make_message())
 
     processor.client.check.assert_called_once_with("1.2.3.4", max_age_in_days=365)
+    assert processor.octi_api.query.call_args.args[1] == {"id": "opencti-id"}
+    assert data.check == make_result()
+    assert data.stored_sightings[DE_ID].count == 10
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"reports": []}, {"isWhitelisted": True}],
+    ids=["no reports", "whitelisted"],
+)
+def test_stored_sightings_are_not_read_when_nothing_is_sighted(processor, overrides):
+    processor.client = MagicMock()
+    processor.client.check.return_value = make_result(**overrides)
+
+    assert processor.collect(make_message()).stored_sightings == {}
+    processor.octi_api.query.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -70,7 +106,7 @@ def test_ipv6_entity_is_enriched_as_ipv6(processor):
     message = make_message(
         ip_type="ipv6-addr", ip_id="ipv6-addr--0b2a5f0e-6b1d-5c3e-9a7f-4d2c1b0a9e8f"
     )
-    objects = processor.transform(make_result(), message)
+    objects = processor.transform(CollectedData(check=make_result()), message)
 
     assert type(objects[1]).__name__ == "IPV6Address"
 
@@ -169,3 +205,74 @@ def test_re_enrichment_produces_the_same_ids(processor):
     second = run(processor, make_result())
 
     assert [o["id"] for o in first] == [o["id"] for o in second]
+
+
+def stored(first: str, last: str, count: int) -> dict[str, StoredSighting]:
+    return {
+        DE_ID: StoredSighting(
+            id=STORED_ID,
+            first_seen=datetime.fromisoformat(first),
+            last_seen=datetime.fromisoformat(last),
+            count=count,
+        )
+    }
+
+
+def germany(objects) -> dict:
+    (sighting,) = [
+        s for s in of_type(objects, "sighting") if s["where_sighted_refs"] == [DE_ID]
+    ]
+    return sighting
+
+
+def test_newer_reports_are_added_to_the_stored_sighting(processor):
+    # Stored up to 2 Dec; the 3 Dec report is new: OpenCTI adds 1 to the stored 10
+    objects = run(
+        processor,
+        make_result(),
+        stored=stored("2026-12-01T10:00:00+00:00", "2026-12-02T10:00:00+00:00", 10),
+    )
+
+    sighting = germany(objects)
+    assert sighting["id"] == STORED_ID
+    assert sighting["count"] == 1
+    assert sighting["last_seen"].isoformat().startswith("2026-12-03T10:00:00")
+
+
+def test_older_reports_outside_the_stored_range_are_added_too(processor):
+    objects = run(
+        processor,
+        make_result(),
+        stored=stored("2026-12-02T10:00:00+00:00", "2026-12-03T10:00:00+00:00", 10),
+    )
+
+    assert germany(objects)["count"] == 1
+
+
+def test_no_new_report_sends_the_stored_count_back(processor):
+    # Same range: OpenCTI replaces the count, so the stored 10 is kept, not reset to 2
+    objects = run(
+        processor,
+        make_result(),
+        stored=stored("2026-12-01T10:00:00+00:00", "2026-12-03T10:00:00+00:00", 10),
+    )
+
+    sighting = germany(objects)
+    assert sighting["id"] == STORED_ID
+    assert sighting["count"] == 10
+
+
+def test_countries_without_a_stored_sighting_send_their_report_count(processor):
+    objects = run(
+        processor,
+        make_result(),
+        stored=stored("2026-12-01T10:00:00+00:00", "2026-12-03T10:00:00+00:00", 10),
+    )
+
+    (us,) = [
+        s
+        for s in of_type(objects, "sighting")
+        if s["where_sighted_refs"] == [Location.generate_id("US", "Country")]
+    ]
+    assert us["count"] == 1
+    assert us["id"] != STORED_ID

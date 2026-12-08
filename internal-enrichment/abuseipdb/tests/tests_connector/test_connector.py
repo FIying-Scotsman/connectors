@@ -3,14 +3,19 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from abuseipdb_client import AbuseIPDBClient
-from conftest import IP_ID, make_result
+from conftest import (
+    IP_ID,
+    make_result,
+    stored_sighting_node,
+    stored_sightings_response,
+)
 from connector import AbuseIPDBProcessor
 from connectors_sdk import (
     ApiRateLimitError,
     DataNotFoundError,
     InternalEnrichmentConnector,
 )
-from pycti import OpenCTIConnectorHelper
+from pycti import Location, OpenCTIConnectorHelper
 
 PATCH_HELPER = "connectors_sdk.connectors.internal_enrichment.internal_enrichment_connector.OpenCTIConnectorHelper"
 
@@ -29,6 +34,8 @@ def connector_and_helper(settings):
         connector._init_dependencies()
     processor.client = MagicMock(spec=AbuseIPDBClient)
     processor.client.check.return_value = make_result()
+    processor.octi_api = MagicMock()
+    processor.octi_api.query.return_value = stored_sightings_response()
     return connector, helper, processor
 
 
@@ -101,3 +108,24 @@ def test_bogon_ip_puts_the_work_in_error_without_calling_abuseipdb(
 
     processor.client.check.assert_not_called()
     helper.send_stix2_bundle.assert_not_called()
+
+
+def test_stored_sighting_is_updated_with_the_new_reports_only(connector_and_helper):
+    connector, helper, processor = connector_and_helper
+    de_id = Location.generate_id("DE", "Country")
+    processor.octi_api.query.return_value = stored_sightings_response(
+        stored_sighting_node(
+            de_id, "2026-12-01T10:00:00.000Z", "2026-12-02T10:00:00.000Z", 10
+        )
+    )
+
+    connector.callback(message())
+
+    objects = json.loads(helper.send_stix2_bundle.call_args.args[0])["objects"]
+    (germany,) = [
+        o
+        for o in objects
+        if o["type"] == "sighting" and o["where_sighted_refs"] == [de_id]
+    ]
+    assert germany["id"] == "sighting--00000000-0000-4000-8000-000000000001"
+    assert germany["count"] == 1

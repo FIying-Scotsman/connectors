@@ -181,7 +181,7 @@ graph LR
 | countryCode, countryName | Location (Country), `located-at` | Geolocation of the IP itself. Countries are keyed by ISO code (same ID as the reporter-country locations); the country name is added as an alias |
 | isp | Organization, `related-to` | The ISP. AbuseIPDB returns no ASN, so no Autonomous System is created |
 | hostnames | Domain-Name, `resolves-to` | Reverse DNS hostnames of the IP |
-| reports[].reporterCountryCode, reporterCountryName | Location (Country), Sighting | One sighting per reporter country with report count and earliest/latest report |
+| reports[].reporterCountryCode, reporterCountryName | Location (Country), Sighting | One sighting per reporter country with report count and earliest/latest report; re-enrichments add only the new reports to it |
 | totalReports, numDistinctUsers | External reference | Description of the AbuseIPDB check page link |
 | Full response | Note | Summary table, category and reporter-country counts, and the 10 latest report comments |
 
@@ -216,7 +216,7 @@ The connector maps AbuseIPDB category codes to human-readable labels:
    - Sets abuse confidence score
    - Adds category labels for each unique abuse type
    - Aggregates reports by reporter country (count, earliest and latest report, independent of report order)
-   - Creates Country Location entities and Sighting relationships to them
+   - Reads the IP's AbuseIPDB sightings already stored in OpenCTI, then creates Country Location entities and Sighting relationships to them: a country already sighted gets the stored sighting's id and, as count, the reports outside its first/last seen (OpenCTI adds them) or, with none, the stored count (OpenCTI keeps it)
 6. **Context**: For every IP, adds `tor` and usage type labels, the IP's own country (`located-at`), the ISP (`related-to`), reverse DNS hostnames (`resolves-to`) and a Note summarising the response
 
 ### Generated STIX Objects
@@ -228,7 +228,7 @@ The connector maps AbuseIPDB category codes to human-readable labels:
 | Location (Country) | Country of the IP and countries the abuse reports came from |
 | Domain-Name | Reverse DNS hostnames of the IP |
 | Relationship | `located-at` (IP → country), `related-to` (IP → ISP), `resolves-to` (hostname → IP) |
-| Sighting | Links the IP to each reporter country with report count and first/last seen |
+| Sighting | Links the IP to each reporter country with report count and first/last seen, updated by later enrichments |
 | Note | Markdown summary: IP details, report totals, category and reporter-country counts, latest comments |
 
 ## Debugging
@@ -250,7 +250,8 @@ Log output includes:
 - **Report Age**: The connector retrieves reports from the last `ABUSEIPDB_MAX_AGE_IN_DAYS` days (default 365, the API maximum)
 - **External Reference**: A link to the AbuseIPDB check page is added to every enriched IP
 - **Note**: Report comments are free text written by AbuseIPDB users; the note quotes the 10 most recent, each cut to 300 characters. A note is identified by its content, so a re-enrichment that returns new reports adds a new note
-- **Returned reports**: `totalReports` counts every report in the window, but the verbose response holds only a subset of them (e.g. 100 of 1,073 for a busy IP, depending on the AbuseIPDB plan). Category labels, sightings (counts and first/last seen) and the note's category and reporter-country counts are built from the returned reports. When reports are missing, the note says how many were returned and links to the AbuseIPDB page that lists them all
+- **Returned reports**: `totalReports` counts every report in the window, but the verbose response holds only a subset of them (e.g. 100 of 1,073 for a busy IP, depending on the AbuseIPDB plan). Category labels, sightings (first/last seen and the reports they add) and the note's category and reporter-country counts are built from the returned reports. When reports are missing, the note says how many were returned and links to the AbuseIPDB page that lists them all
+- **Sighting counts**: when a sighting's first/last seen widen on upsert, OpenCTI adds the incoming count to the stored one; otherwise it replaces it. Sending a country's full report count on every enrichment would count the same reports again, so the connector reads its stored sightings (one GraphQL query per enrichment with reports, with the connector's OpenCTI token) and sends only the reports outside the stored range. A sighting's count is therefore the reports seen across enrichments, including reports no longer returned. Sightings inflated by earlier connector versions keep their count
 - **No ASN**: AbuseIPDB's check endpoint returns no ASN; pair with an ASN-capable enrichment (e.g. IPinfo, Shodan, GreyNoise) for Autonomous System objects
 - **Automatic Enrichment**: When `CONNECTOR_AUTO=true`, all new IP observables matching the connector scope are automatically enriched
 - **Playbook Support**: This connector supports OpenCTI playbook automation
